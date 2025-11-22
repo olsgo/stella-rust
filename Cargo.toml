@@ -1,0 +1,64 @@
+[package]
+name = "stella-rust"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "3D NYT-style crossword puzzle game in Rust using Bevy and Rolt physics engine"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bevy = { version = "0.17.3", features = [
+    # Core rendering
+    "bevy_render",
+    "bevy_core_pipeline",
+
+    # 3D and 2D rendering
+    "bevy_pbr",
+    "bevy_sprite",
+    "bevy_sprite_render",
+
+    # UI system
+    "bevy_ui",
+    "bevy_ui_render",
+
+    # Media and animation
+    "bevy_animation",
+    "bevy_audio",
+    "bevy_scene",
+    "bevy_text",
+
+    # Input
+    "bevy_gilrs",
+
+    # Graphics
+    "bevy_anti_alias",
+
+    # WASM support
+    "webgpu",
+    "web",
+
+    # Image formats
+    "png",
+    "jpeg",
+    "webp",
+    "ktx2",
+    "hdr",
+
+    # Audio formats
+    "vorbis",
+    "flac",
+    "mp3",
+    "wav",
+] }
+
+rolt = { version = "0.3.1" }
+
+[dev-dependencies]
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
