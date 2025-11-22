@@ -8,7 +8,8 @@ use crate::components::{LetterCube, GameCamera, SoftBodyState, CubeVisuals};
 use crate::resources::{GameState, PuzzleData, GridSettings, CubeAssets};
 use crate::mesh::{generate_simple_rounded_cube, get_mesh_positions};
 use crate::textures::{generate_all_letter_textures, LetterTextureConfig};
-use crate::physics::initialize_soft_body_state;
+use crate::physics::{initialize_soft_body_state, apply_celebration_bounce};
+use crate::audio::{PlaySoundEvent, SoundEffect};
 
 /// Plugin for game logic systems
 pub struct GamePlugin;
@@ -19,6 +20,8 @@ impl Plugin for GamePlugin {
             .init_resource::<PuzzleData>()
             .init_resource::<GridSettings>()
             .init_resource::<CubeAssets>()
+            .init_resource::<CompletedWords>()
+            .add_message::<WordCompletedEvent>()
             .add_systems(Startup, (
                 setup_scene,
                 setup_cube_assets,
@@ -26,10 +29,35 @@ impl Plugin for GamePlugin {
             .add_systems(Startup, spawn_crossword_grid.after(setup_cube_assets))
             .add_systems(Startup, start_game.after(spawn_crossword_grid))
             .add_systems(Update, (
+                check_word_completion,
+                handle_word_celebration,
                 check_puzzle_completion,
                 animate_correct_letters,
-            ).run_if(in_state(GameState::Playing)));
+                animate_celebration_particles,
+            ).chain().run_if(in_state(GameState::Playing)));
     }
+}
+
+/// Resource to track completed words
+#[derive(Resource, Default)]
+pub struct CompletedWords {
+    pub across: Vec<usize>,
+    pub down: Vec<usize>,
+}
+
+/// Event fired when a word is completed
+#[derive(Event, Message)]
+pub struct WordCompletedEvent {
+    pub word: String,
+    pub is_across: bool,
+    pub clue_number: usize,
+}
+
+/// Marker component for celebration particles
+#[derive(Component)]
+pub struct CelebrationParticle {
+    pub lifetime: f32,
+    pub velocity: Vec3,
 }
 
 /// Start the game after initialization
@@ -230,11 +258,205 @@ fn animate_correct_letters(
     }
 }
 
+/// Check if any words have been completed
+fn check_word_completion(
+    puzzle: Res<PuzzleData>,
+    cube_query: Query<&LetterCube>,
+    mut completed_words: ResMut<CompletedWords>,
+    mut word_events: MessageWriter<WordCompletedEvent>,
+    grid_settings: Res<GridSettings>,
+) {
+    // Build a map of grid positions to cube letters
+    let mut grid_letters: std::collections::HashMap<(usize, usize), Option<char>> =
+        std::collections::HashMap::new();
+
+    for cube in cube_query.iter() {
+        grid_letters.insert(cube.grid_pos, cube.letter);
+    }
+
+    // Check across clues
+    for (num, clue) in &puzzle.across_clues {
+        if completed_words.across.contains(num) {
+            continue; // Already completed
+        }
+
+        let mut word_complete = true;
+        for (i, expected_char) in clue.answer.chars().enumerate() {
+            let pos = (clue.start_row, clue.start_col + i);
+            if let Some(&letter) = grid_letters.get(&pos) {
+                if letter != Some(expected_char) {
+                    word_complete = false;
+                    break;
+                }
+            } else {
+                word_complete = false;
+                break;
+            }
+        }
+
+        if word_complete {
+            completed_words.across.push(*num);
+            word_events.write(WordCompletedEvent {
+                word: clue.answer.clone(),
+                is_across: true,
+                clue_number: *num,
+            });
+        }
+    }
+
+    // Check down clues
+    for (num, clue) in &puzzle.down_clues {
+        if completed_words.down.contains(num) {
+            continue; // Already completed
+        }
+
+        let mut word_complete = true;
+        for (i, expected_char) in clue.answer.chars().enumerate() {
+            let pos = (clue.start_row + i, clue.start_col);
+            if let Some(&letter) = grid_letters.get(&pos) {
+                if letter != Some(expected_char) {
+                    word_complete = false;
+                    break;
+                }
+            } else {
+                word_complete = false;
+                break;
+            }
+        }
+
+        if word_complete {
+            completed_words.down.push(*num);
+            word_events.write(WordCompletedEvent {
+                word: clue.answer.clone(),
+                is_across: false,
+                clue_number: *num,
+            });
+        }
+    }
+}
+
+/// Handle word completion celebrations
+fn handle_word_celebration(
+    mut commands: Commands,
+    mut word_events: MessageReader<WordCompletedEvent>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sound_events: MessageWriter<PlaySoundEvent>,
+    cube_query: Query<(Entity, &LetterCube, &Transform, &mut SoftBodyState)>,
+    puzzle: Res<PuzzleData>,
+) {
+    for event in word_events.read() {
+        println!("Word completed: {} ({}-{})", event.word, event.clue_number,
+            if event.is_across { "Across" } else { "Down" });
+
+        // Play celebration sound
+        sound_events.write(PlaySoundEvent::new(SoundEffect::WordComplete));
+
+        // Find the clue to get positions
+        let clue = if event.is_across {
+            puzzle.across_clues.get(&event.clue_number)
+        } else {
+            puzzle.down_clues.get(&event.clue_number)
+        };
+
+        if let Some(clue) = clue {
+            // Apply celebration bounce to all cubes in the word
+            for (entity, cube, transform, _) in cube_query.iter() {
+                let in_word = if event.is_across {
+                    cube.grid_pos.0 == clue.start_row
+                        && cube.grid_pos.1 >= clue.start_col
+                        && cube.grid_pos.1 < clue.start_col + clue.answer.len()
+                } else {
+                    cube.grid_pos.1 == clue.start_col
+                        && cube.grid_pos.0 >= clue.start_row
+                        && cube.grid_pos.0 < clue.start_row + clue.answer.len()
+                };
+
+                if in_word {
+                    // Spawn celebration particles around the cube
+                    let center = transform.translation;
+                    spawn_celebration_particles(&mut commands, &mut meshes, &mut materials, center);
+                }
+            }
+        }
+    }
+}
+
+/// Spawn celebration particles at a position
+fn spawn_celebration_particles(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    center: Vec3,
+) {
+    let particle_mesh = meshes.add(Sphere::new(0.05));
+
+    // Spawn 8 particles in a burst
+    for i in 0..8 {
+        let angle = (i as f32 / 8.0) * std::f32::consts::TAU;
+        let velocity = Vec3::new(
+            angle.cos() * 2.0,
+            3.0 + (i as f32 * 0.2),
+            angle.sin() * 2.0,
+        );
+
+        let color = match i % 4 {
+            0 => Color::srgb(1.0, 0.8, 0.2),  // Gold
+            1 => Color::srgb(0.2, 0.8, 1.0),  // Blue
+            2 => Color::srgb(1.0, 0.4, 0.6),  // Pink
+            _ => Color::srgb(0.4, 1.0, 0.6),  // Green
+        };
+
+        let particle_material = materials.add(StandardMaterial {
+            base_color: color,
+            emissive: LinearRgba::from(color),
+            ..default()
+        });
+
+        commands.spawn((
+            Mesh3d(particle_mesh.clone()),
+            MeshMaterial3d(particle_material),
+            Transform::from_translation(center),
+            CelebrationParticle {
+                lifetime: 1.5,
+                velocity,
+            },
+        ));
+    }
+}
+
+/// Animate celebration particles
+fn animate_celebration_particles(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut query: Query<(Entity, &mut Transform, &mut CelebrationParticle)>,
+) {
+    let dt = time.delta_secs();
+
+    for (entity, mut transform, mut particle) in query.iter_mut() {
+        particle.lifetime -= dt;
+
+        if particle.lifetime <= 0.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+
+        // Apply gravity and velocity
+        particle.velocity.y -= 9.8 * dt;
+        transform.translation += particle.velocity * dt;
+
+        // Fade out by scaling down
+        let scale = (particle.lifetime / 1.5).clamp(0.0, 1.0);
+        transform.scale = Vec3::splat(scale);
+    }
+}
+
 /// Reset the puzzle to initial state
 pub fn reset_puzzle(
     mut commands: Commands,
     mut cube_query: Query<(Entity, &mut LetterCube, &mut SoftBodyState)>,
     mut game_state: ResMut<NextState<GameState>>,
+    mut completed_words: ResMut<CompletedWords>,
 ) {
     for (entity, mut cube, mut soft_body) in cube_query.iter_mut() {
         cube.letter = None;
@@ -246,6 +468,10 @@ pub fn reset_puzzle(
         soft_body.is_pressed = false;
         soft_body.press_point = None;
     }
+
+    // Reset completed words tracking
+    completed_words.across.clear();
+    completed_words.down.clear();
 
     game_state.set(GameState::Playing);
 }

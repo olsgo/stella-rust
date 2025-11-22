@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Stella - 3D Crossword</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #262a30;
+            touch-action: none;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #ffffff;
+            z-index: 100;
+        }
+
+        #loading h1 {
+            font-size: 2rem;
+            margin-bottom: 1rem;
+            font-weight: 300;
+        }
+
+        #loading .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid rgba(255, 255, 255, 0.2);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+
+        #loading .progress {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.7);
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        #bevy {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Hide loading screen once game is ready */
+        .game-loaded #loading {
+            display: none;
+        }
+
+        /* Prevent text selection on mobile */
+        * {
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Error display */
+        #error {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #ff6b6b;
+            padding: 2rem;
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 8px;
+            max-width: 80%;
+        }
+
+        #error h2 {
+            margin-bottom: 1rem;
+        }
+
+        #error p {
+            color: rgba(255, 255, 255, 0.8);
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <h1>Stella</h1>
+        <div class="spinner"></div>
+        <p class="progress">Loading 3D Crossword...</p>
+    </div>
+
+    <div id="error">
+        <h2>WebGPU Required</h2>
+        <p>This game requires WebGPU support. Please use a browser that supports WebGPU, such as Chrome 113+ or Edge 113+.</p>
+    </div>
+
+    <canvas id="bevy"></canvas>
+
+    <script type="module">
+        // Check for WebGPU support
+        async function checkWebGPU() {
+            if (!navigator.gpu) {
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('error').style.display = 'block';
+                return false;
+            }
+
+            try {
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) {
+                    throw new Error('No adapter found');
+                }
+                return true;
+            } catch (e) {
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('error').style.display = 'block';
+                return false;
+            }
+        }
+
+        async function init() {
+            const hasWebGPU = await checkWebGPU();
+            if (!hasWebGPU) return;
+
+            try {
+                // Import and initialize the WASM module
+                const wasm = await import('./stella_rust.js');
+                await wasm.default();
+
+                // Mark game as loaded
+                document.body.classList.add('game-loaded');
+
+                // Run the game
+                wasm.run();
+            } catch (e) {
+                console.error('Failed to load game:', e);
+                document.getElementById('loading').innerHTML = `
+                    <h1>Error</h1>
+                    <p style="color: #ff6b6b;">Failed to load game: ${e.message}</p>
+                `;
+            }
+        }
+
+        init();
+
+        // Prevent default touch behaviors for game canvas
+        document.addEventListener('touchmove', function(e) {
+            if (e.target.id === 'bevy') {
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        // Prevent context menu on long press
+        document.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', function() {
+            const canvas = document.getElementById('bevy');
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+    </script>
+</body>
+</html>

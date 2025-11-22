@@ -11,6 +11,11 @@ pub mod physics;
 pub mod input;
 pub mod ui;
 pub mod game;
+pub mod audio;
+
+// Rolt physics integration (optional - requires rolt crate to be available)
+#[cfg(feature = "rolt_physics")]
+pub mod rolt_physics;
 
 pub use components::*;
 pub use resources::*;

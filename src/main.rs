@@ -13,11 +13,17 @@ mod physics;
 mod input;
 mod ui;
 mod game;
+mod audio;
+
+// Rolt physics integration (optional feature)
+#[cfg(feature = "rolt_physics")]
+mod rolt_physics;
 
 use physics::SoftBodyPhysicsPlugin;
 use input::InputPlugin;
 use ui::GameUIPlugin;
 use game::GamePlugin;
+use audio::GameAudioPlugin;
 
 fn main() {
     App::new()
@@ -38,6 +44,7 @@ fn main() {
             SoftBodyPhysicsPlugin,
             InputPlugin,
             GameUIPlugin,
+            GameAudioPlugin,
         ))
         // Clear color for the scene
         .insert_resource(ClearColor(Color::srgb(0.15, 0.18, 0.22)))

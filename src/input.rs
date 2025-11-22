@@ -4,10 +4,12 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use bevy::input::touch::{TouchPhase, TouchInput};
 
 use crate::components::{LetterCube, Selected, Hovered, InSelectionPath, SoftBodyState, GameCamera};
 use crate::resources::{SelectionState, SelectionDirection, ActiveClue, PuzzleData};
 use crate::physics::{apply_press_impulse, release_press};
+use crate::audio::{PlaySoundEvent, SoundEffect};
 
 /// Plugin for input handling systems
 pub struct InputPlugin;
@@ -16,13 +18,62 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectionState>()
             .init_resource::<ActiveClue>()
+            .init_resource::<TouchState>()
             .add_systems(Update, (
+                handle_touch_input,
                 handle_cube_hover,
                 handle_cube_click,
                 handle_drag_selection,
                 handle_keyboard_input,
                 update_selection_visuals,
             ).chain());
+    }
+}
+
+/// Touch input state resource
+#[derive(Resource, Default)]
+pub struct TouchState {
+    /// Active touch ID if any
+    pub active_touch: Option<u64>,
+    /// Current touch position
+    pub touch_position: Option<Vec2>,
+    /// Whether touch is currently pressed
+    pub is_touching: bool,
+    /// Previous touch position for drag detection
+    pub previous_position: Option<Vec2>,
+}
+
+/// System to handle touch input and convert to unified input state
+pub fn handle_touch_input(
+    mut touch_events: MessageReader<TouchInput>,
+    mut touch_state: ResMut<TouchState>,
+) {
+    for event in touch_events.read() {
+        match event.phase {
+            TouchPhase::Started => {
+                // Only track first touch
+                if touch_state.active_touch.is_none() {
+                    touch_state.active_touch = Some(event.id);
+                    touch_state.touch_position = Some(event.position);
+                    touch_state.is_touching = true;
+                    touch_state.previous_position = None;
+                }
+            }
+            TouchPhase::Moved => {
+                if touch_state.active_touch == Some(event.id) {
+                    touch_state.previous_position = touch_state.touch_position;
+                    touch_state.touch_position = Some(event.position);
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Canceled => {
+                if touch_state.active_touch == Some(event.id) {
+                    touch_state.active_touch = None;
+                    touch_state.touch_position = None;
+                    touch_state.is_touching = false;
+                    touch_state.previous_position = None;
+                }
+            }
+        }
     }
 }
 
@@ -74,44 +125,85 @@ pub fn handle_cube_hover(
     }
 }
 
-/// System to handle clicking on cubes
+/// System to handle clicking on cubes (supports both mouse and touch)
 pub fn handle_cube_click(
     mut commands: Commands,
     mut selection_state: ResMut<SelectionState>,
     mut active_clue: ResMut<ActiveClue>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    touch_state: Res<TouchState>,
     puzzle: Res<PuzzleData>,
-    hovered_query: Query<(Entity, &LetterCube), With<Hovered>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<GameCamera>>,
+    cube_query: Query<(Entity, &Transform, &LetterCube)>,
     selected_query: Query<Entity, With<Selected>>,
     mut soft_body_query: Query<&mut SoftBodyState>,
+    mut sound_events: MessageWriter<PlaySoundEvent>,
 ) {
-    if mouse_buttons.just_pressed(MouseButton::Left) {
+    // Check for new press (mouse or touch)
+    let just_pressed = mouse_buttons.just_pressed(MouseButton::Left)
+        || (touch_state.is_touching && touch_state.previous_position.is_none());
+
+    // Check for release (mouse or touch)
+    let just_released = mouse_buttons.just_released(MouseButton::Left)
+        || (!touch_state.is_touching && selection_state.is_dragging);
+
+    // Get input position (prefer touch over mouse)
+    let input_position = if touch_state.is_touching {
+        touch_state.touch_position
+    } else {
+        windows.single().ok().and_then(|w| w.cursor_position())
+    };
+
+    if just_pressed {
         // Clear previous selection
         for entity in selected_query.iter() {
             commands.entity(entity).remove::<Selected>();
         }
 
-        // Select hovered cube and start drag
-        if let Ok((entity, cube)) = hovered_query.single() {
-            commands.entity(entity).insert(Selected);
-            selection_state.start_selection(entity, cube.grid_pos);
+        // Find cube at input position
+        if let (Some(pos), Ok((camera, camera_transform))) = (input_position, camera_query.single()) {
+            if let Ok(ray) = camera.viewport_to_world(camera_transform, pos) {
+                let mut closest: Option<(Entity, f32, &LetterCube)> = None;
 
-            // Apply press impulse for tactile feedback
-            if let Ok(mut soft_body) = soft_body_query.get_mut(entity) {
-                apply_press_impulse(&mut soft_body, Vec3::ZERO, 1.5);
+                for (entity, transform, cube) in cube_query.iter() {
+                    if let Some(distance) = ray_sphere_intersection(
+                        ray.origin,
+                        *ray.direction,
+                        transform.translation,
+                        0.6,
+                    ) {
+                        if closest.map(|(_, d, _)| distance < d).unwrap_or(true) {
+                            closest = Some((entity, distance, cube));
+                        }
+                    }
+                }
+
+                if let Some((entity, _, cube)) = closest {
+                    commands.entity(entity).insert(Selected);
+                    selection_state.start_selection(entity, cube.grid_pos);
+
+                    // Apply press impulse for tactile feedback
+                    if let Ok(mut soft_body) = soft_body_query.get_mut(entity) {
+                        apply_press_impulse(&mut soft_body, Vec3::ZERO, 1.5);
+                    }
+
+                    // Play press sound
+                    sound_events.write(PlaySoundEvent::new(SoundEffect::CubePress));
+
+                    // Update active clue based on selected cube
+                    update_active_clue(&puzzle, cube, &mut active_clue);
+                } else {
+                    selection_state.clear();
+                    active_clue.clue_number = None;
+                    active_clue.direction = None;
+                    active_clue.text.clear();
+                }
             }
-
-            // Update active clue based on selected cube
-            update_active_clue(&puzzle, cube, &mut active_clue);
-        } else {
-            selection_state.clear();
-            active_clue.clue_number = None;
-            active_clue.direction = None;
-            active_clue.text.clear();
         }
     }
 
-    if mouse_buttons.just_released(MouseButton::Left) {
+    if just_released {
         selection_state.is_dragging = false;
 
         // Release press on all cubes in selection
@@ -123,21 +215,29 @@ pub fn handle_cube_click(
     }
 }
 
-/// System to handle drag selection across multiple cubes
+/// System to handle drag selection across multiple cubes (supports touch)
 pub fn handle_drag_selection(
     mut commands: Commands,
     mut selection_state: ResMut<SelectionState>,
+    touch_state: Res<TouchState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     camera_query: Query<(&Camera, &GlobalTransform), With<GameCamera>>,
     cube_query: Query<(Entity, &Transform, &LetterCube)>,
     mut soft_body_query: Query<&mut SoftBodyState>,
+    mut sound_events: MessageWriter<PlaySoundEvent>,
 ) {
     if !selection_state.is_dragging {
         return;
     }
 
-    let Ok(window) = windows.single() else { return };
-    let Some(cursor_pos) = window.cursor_position() else { return };
+    // Get input position (prefer touch over mouse)
+    let input_position = if touch_state.is_touching {
+        touch_state.touch_position
+    } else {
+        windows.single().ok().and_then(|w| w.cursor_position())
+    };
+
+    let Some(cursor_pos) = input_position else { return };
     let Ok((camera, camera_transform)) = camera_query.single() else { return };
 
     // Raycast to find current cube under cursor
@@ -193,6 +293,9 @@ pub fn handle_drag_selection(
                         if let Ok(mut soft_body) = soft_body_query.get_mut(entity) {
                             apply_press_impulse(&mut soft_body, Vec3::ZERO, 1.2);
                         }
+
+                        // Play selection sound
+                        sound_events.write(PlaySoundEvent::new(SoundEffect::CubeSelect));
                     }
                 }
             }
@@ -206,6 +309,7 @@ pub fn handle_keyboard_input(
     selection_state: Res<SelectionState>,
     mut cube_query: Query<(&mut LetterCube, &mut SoftBodyState)>,
     puzzle: Res<PuzzleData>,
+    mut sound_events: MessageWriter<PlaySoundEvent>,
 ) {
     // Only process if we have a selection
     if selection_state.selection_path.is_empty() {
@@ -225,6 +329,9 @@ pub fn handle_keyboard_input(
             // Small bounce for feedback
             if cube.is_correct {
                 crate::physics::apply_celebration_bounce(&mut soft_body, 2.0);
+                sound_events.write(PlaySoundEvent::new(SoundEffect::LetterCorrect));
+            } else {
+                sound_events.write(PlaySoundEvent::new(SoundEffect::CubeBounce));
             }
         }
     }
