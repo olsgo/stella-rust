@@ -1,16 +1,45 @@
+//! Stella Rust - 3D NYT-Style Crossword Game
+//!
+//! Main entry point for the 3D crossword puzzle game.
+//! Features soft-body bouncy letter cubes with tactile interactions.
+
 use bevy::prelude::*;
+
+mod components;
+mod resources;
+mod mesh;
+mod textures;
+mod physics;
+mod input;
+mod ui;
+mod game;
+
+use physics::SoftBodyPhysicsPlugin;
+use input::InputPlugin;
+use ui::GameUIPlugin;
+use game::GamePlugin;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
-        .add_systems(Startup, setup)
+        // Bevy default plugins with custom window settings
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Stella - 3D Crossword".to_string(),
+                resolution: (1280u32, 720u32).into(),
+                canvas: Some("#bevy".to_owned()), // For WASM
+                prevent_default_event_handling: false,
+                ..default()
+            }),
+            ..default()
+        }))
+        // Game plugins
+        .add_plugins((
+            GamePlugin,
+            SoftBodyPhysicsPlugin,
+            InputPlugin,
+            GameUIPlugin,
+        ))
+        // Clear color for the scene
+        .insert_resource(ClearColor(Color::srgb(0.15, 0.18, 0.22)))
         .run();
-}
-
-fn setup(mut commands: Commands) {
-    // Camera
-    commands.spawn(Camera3d::default());
-
-    // Simple placeholder light
-    commands.spawn(DirectionalLight::default());
 }

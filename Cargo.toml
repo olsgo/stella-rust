@@ -7,7 +7,7 @@ description = "3D NYT-style crossword puzzle game in Rust using Bevy and Rolt ph
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-bevy = { version = "0.17.3", features = [
+bevy = { version = "0.17.3", default-features = false, features = [
     # Core rendering
     "bevy_render",
     "bevy_core_pipeline",
@@ -23,35 +23,48 @@ bevy = { version = "0.17.3", features = [
 
     # Media and animation
     "bevy_animation",
-    "bevy_audio",
     "bevy_scene",
     "bevy_text",
 
-    # Input
-    "bevy_gilrs",
+    # Input - use x11 instead of wayland
+    "x11",
 
     # Graphics
     "bevy_anti_alias",
 
-    # WASM support
-    "webgpu",
-    "web",
-
     # Image formats
     "png",
     "jpeg",
-    "webp",
-    "ktx2",
-    "hdr",
 
-    # Audio formats
-    "vorbis",
-    "flac",
-    "mp3",
-    "wav",
+    # Multi-threading
+    "multi_threaded",
+
+    # Essential features
+    "bevy_winit",
+    "bevy_state",
+    "bevy_picking",
+    "bevy_gizmos",
 ] }
 
 rolt = { version = "0.3.1" }
+
+# Target-specific dependencies for WASM
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.17.3", default-features = false, features = [
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_text",
+    "bevy_scene",
+    "bevy_picking",
+    "bevy_winit",
+    "bevy_state",
+    "png",
+    "webgpu",
+    "web",
+] }
 
 [dev-dependencies]
 
