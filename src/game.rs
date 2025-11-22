@@ -24,11 +24,17 @@ impl Plugin for GamePlugin {
                 setup_cube_assets,
             ).chain())
             .add_systems(Startup, spawn_crossword_grid.after(setup_cube_assets))
+            .add_systems(Startup, start_game.after(spawn_crossword_grid))
             .add_systems(Update, (
                 check_puzzle_completion,
                 animate_correct_letters,
-            ));
+            ).run_if(in_state(GameState::Playing)));
     }
+}
+
+/// Start the game after initialization
+fn start_game(mut game_state: ResMut<NextState<GameState>>) {
+    game_state.set(GameState::Playing);
 }
 
 /// Set up the 3D scene with camera and lighting
@@ -187,9 +193,11 @@ fn spawn_crossword_grid(
 
 /// Check if the puzzle is complete
 fn check_puzzle_completion(
+    mut commands: Commands,
     cube_query: Query<&LetterCube>,
     mut game_state: ResMut<NextState<GameState>>,
     current_state: Res<State<GameState>>,
+    puzzle: Res<PuzzleData>,
 ) {
     if *current_state.get() != GameState::Playing {
         return;
@@ -200,6 +208,9 @@ fn check_puzzle_completion(
     if all_correct && !cube_query.is_empty() {
         println!("Puzzle completed!");
         game_state.set(GameState::Completed);
+
+        // Spawn the completion screen
+        crate::ui::spawn_completion_screen(&mut commands, &puzzle);
     }
 }
 
