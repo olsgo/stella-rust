@@ -6,10 +6,11 @@ use bevy::prelude::*;
 
 use crate::components::{LetterCube, GameCamera, SoftBodyState, CubeVisuals};
 use crate::resources::{GameState, PuzzleData, GridSettings, CubeAssets};
-use crate::mesh::{generate_simple_rounded_cube, get_mesh_positions};
+use crate::mesh::get_mesh_positions;
 use crate::textures::{generate_all_letter_textures, LetterTextureConfig};
 use crate::physics::{initialize_soft_body_state, apply_celebration_bounce};
 use crate::audio::{PlaySoundEvent, SoundEffect};
+use crate::rounded_box::RoundedBox;
 
 /// Plugin for game logic systems
 pub struct GamePlugin;
@@ -106,8 +107,12 @@ fn setup_cube_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cube_assets: ResMut<CubeAssets>,
 ) {
-    // Generate rounded cube mesh
-    let cube_mesh = generate_simple_rounded_cube(1.0, 0.12);
+    // Generate rounded cube mesh using vendored bevy_mod_rounded_box
+    let cube_mesh = RoundedBox::cube(1.0, 0.12)
+        .mesh()
+        .with_uv()
+        .subdivisions(6)
+        .build();
     cube_assets.cube_mesh = Some(meshes.add(cube_mesh));
 
     // Generate letter textures

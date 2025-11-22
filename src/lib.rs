@@ -12,6 +12,7 @@ pub mod input;
 pub mod ui;
 pub mod game;
 pub mod audio;
+pub mod rounded_box;
 
 // Rolt physics integration (optional - requires rolt crate to be available)
 #[cfg(feature = "rolt_physics")]

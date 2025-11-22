@@ -14,6 +14,7 @@ mod input;
 mod ui;
 mod game;
 mod audio;
+mod rounded_box;
 
 // Rolt physics integration (optional feature)
 #[cfg(feature = "rolt_physics")]
