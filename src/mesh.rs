@@ -1,6 +1,13 @@
 //! Procedural Mesh Generation for 3D Crossword Game
 //!
 //! This module handles generation of rounded cube meshes with proper UVs for letter textures.
+//!
+//! ## Future Improvements
+//! When updated for Bevy 0.17+, consider using these crates instead:
+//! - `bevy_mod_rounded_box` (<https://github.com/komadori/bevy_mod_rounded_box>) - High quality rounded boxes
+//! - `bevy_more_shapes` (<https://crates.io/crates/bevy_more_shapes>) - Additional shape primitives
+//!
+//! As of this writing, these crates only support up to Bevy 0.16.x.
 
 use bevy::prelude::*;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
